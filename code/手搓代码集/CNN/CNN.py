@@ -18,6 +18,10 @@ DATASETS = {
                   mean=(0.1307,), std=(0.3081,)),
     'CIFAR10': dict(cls=datasets.CIFAR10, channels=3, size=32, n_class=10,
                     mean=(0.4914, 0.4822, 0.4465), std=(0.2023, 0.1994, 0.2010)),
+    # Fashion-MNIST：和 MNIST 同尺寸（28×28 灰度），但内容是服饰，明显更难
+    # （简单 CNN 约 91%，MNIST 是 99%）。数据集只有约 30 MB，下载快。
+    'FashionMNIST': dict(cls=datasets.FashionMNIST, channels=1, size=28, n_class=10,
+                         mean=(0.5,), std=(0.5,)),
 }
 
 

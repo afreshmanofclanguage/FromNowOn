@@ -10,6 +10,7 @@ import torch.nn as nn
 
 from CNN import fabricate_data, DATASETS, evaluate_loss, evaluate_accuracy, fit
 
+##################################################
 
 def conv3x3(in_planes, out_planes, stride=1):
     """3×3 卷积，padding=1 保证 stride=1 时尺寸不变。
@@ -141,12 +142,16 @@ class ResNet(nn.Module):
             return torch.argmax(self.forward(x), dim=1)
 
 
+
+
 def resnet18(num_classes=10, in_channels=1):
     return ResNet(BasicBlock, [2, 2, 2, 2], num_classes=num_classes, in_channels=in_channels)
 
 
 def resnet34(num_classes=10, in_channels=1):
     return ResNet(BasicBlock, [3, 4, 6, 3], num_classes=num_classes, in_channels=in_channels)
+
+#################################
 
 
 def main():
