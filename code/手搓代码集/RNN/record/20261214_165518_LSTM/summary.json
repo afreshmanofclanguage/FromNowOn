@@ -1,0 +1,8 @@
+{
+  "model": "LSTM",
+  "best_epoch": 20,
+  "best_val_loss": 5.2042927742004395,
+  "final_train_loss": 5.207908630371094,
+  "final_val_loss": 5.220792293548584,
+  "epochs_run": 25
+}
