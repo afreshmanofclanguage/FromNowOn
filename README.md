@@ -27,7 +27,10 @@ FromNowOn/
 │       │   └── MobileNet.py           depthwise 可分离卷积（groups 实现）
 │       ├── RNN/
 │       │   ├── RNN_full.py            教学版：12 句话的玩具语料，逐行讲解
-│       │   └── RNN_handmade.py        真实语料上的 char-level 中文语言模型
+│       │   ├── RNN_classes.py         MySimpleRNN / MyGRU / MyLSTM / MyStackGRUs / MyStackLSTMs
+│       │   ├── RNN_testbench.py       语料 + 训练 + 采样 + 双向完形填空（MLM）+ record
+│       │   ├── sentiment_classification.py  基于 StackedLSTMEncoder 的 5 类情感分类
+│       │   └── record/                每次训练的 config / summary / train_log / samples
 │       └── Data_Completion_and_Prediction_System/
 │           ├── MCS.py                 模拟群智感知数据 + 稀疏采样
 │           ├── DMF.py                 解方程补全（训练阶段）
@@ -53,7 +56,9 @@ FromNowOn/
 | `CNN/ResNet.py` | 标准 ResNet-18（4 个 stage，BasicBlock×8） | **99.07%**（第 3 轮），参数量 **1117 万** |
 | `CNN/InceptionNet.py` | 4 分支并行 + 1×1 降维 + 两次池化 | **99.30%**，参数量 **100 万** |
 | `CNN/MobileNet.py` | depthwise 可分离卷积，Fashion-MNIST | **90.22%**，参数量 **22.7 万** |
-| `RNN/RNN_handmade.py` | char-level 中文语言模型（Tatoeba 语料） | val_loss **3.76**（PPL 43），采样 80% 句子可读 |
+| `RNN/RNN_testbench.py` | char-level 中文语言模型（Tatoeba + 维基百科） | LSTM val_loss **5.2043**；StackGRU **4.7856**（词表 6957） |
+| `RNN/RNN_testbench.py` | 双向 LSTM 完形填空（15% mask） | val_loss **4.3656**，被遮字符准确率 **28.16%** |
+| `RNN/sentiment_classification.py` | 基于 StackedLSTMEncoder 的 5 类情感分类 | 手工标注小演示（每类 8 条） |
 
 ### CNN 部分值得记录的三件事
 
@@ -84,54 +89,37 @@ ResNet-18（1117 万参数） 在 MNIST 上：99.07%
 - 通道变了要给 shortcut 加 **1×1 卷积投影**
 - 降采样靠 **`stride=2`**，不是靠池化
 
-### RNN 部分：从"字符拼接"到"能说话"
+### RNN 部分：从字符级语言模型，到双向掩码填空
 
-`RNN_handmade.py` 是一个 char-level 中文语言模型（Embedding → 单层 `nn.RNN` → Linear），
-语料来自 Tatoeba 的 `cmn` 中文句子。
+`RNN_testbench.py` 是一个 char-level 中文语言模型（Embedding → RNN → Linear），
+语料来自 Tatoeba + 中文维基百科（约 20.6 万句 / 378 万字符，词表 6957）。
 
-**两条曲线决定了它的上限：数据量和隐层宽度。**
-
-| 配置 | 训练句数 | hidden | val_loss | PPL | 采样效果 |
-|---|---|---|---|---|---|
-| 初始 | 4,500 | 128 | 4.43 | 84 | `我觉得很多。` / `今天天氣中道的。` |
-| **改进后** | **77,844** | **256** | **3.76** | **43** | `你知道我們的名字嗎？` / `我觉得他们不会来。` |
+| 模型 | 任务 | best val_loss | 备注 |
+|---|---|---|---|
+| `MyLSTM`（单向） | 语言模型（预测下一个字） | **5.2043** | 25 轮，best_epoch 20 |
+| `MyStackGRUs`（3 层 GRU） | 语言模型 | **4.7856** | 25 轮，best_epoch 21 |
+| `MyLSTM`（双向） | 完形填空（15% mask） | **4.3656** | 25 轮，best_epoch 24；被遮字符准确率 **28.16%** |
 
 **关键观察：**
 
-**① 过拟合的消失才是真正的进步**
+**① 单向才能采样，双向只能做完形填空**
 
-```
-4,500 句   : train_loss 2.96  vs  val_loss 4.43   （差 1.47 —— 在背题）
-77,844 句  : train_loss 3.63  vs  val_loss 3.76   （差 0.13 —— 在学规律）
-```
+双向模型的反向隐状态在时刻 t 已经看到了 t+1… 的输入（实测：改动未来 token，正向输出不变、反向输出变）。
+训练时"偷看未来"——所以 val_loss 虚低；采样时没有未来可看，输出就全是重复字。
+`main()` 用 `BIDIRECTIONAL` 开关分成两条路：单向 → 采样；双向 → 掩码填空（MLM）+ 填空示例。
+MLM 的 28.16% 对照：均匀猜 0.014%，永远猜最常见字 3.46%。
 
-**参数没变、轮数没变，只是数据多了 17 倍，train/val 的差距就塌了。**
-**说明之前那 1.47 的差距，全是"把 4500 句话背下来"造成的。**
+**② 优化：长度分桶 + `.item()` 移出循环（约 2.2x）**
 
-**② `loss 3.76` 听起来高，其实比随机好 103 倍**
+- 随机组 batch 时 T 由最长那句决定；按长度分桶后 T 中位 41 → 18
+- 训练循环里每批两次 `.item()`（`loss.item()`、token_count）会强制 GPU 同步；改成在 GPU 上累加、每轮取一次，单批从 29 ms 降到约 14.5 ms
 
-```
-均匀猜测（4441 类字表）: loss = ln(4441) = 8.40
-当前                    : loss = 3.76
-```
+**③ 每次训练的结果都在 `record/<时间戳>_<模型>/`**
 
-**而平均 loss 主要被长尾拉高：出现 <10 次的字占字表 44%，但只占 0.7% 的位置。**
-**常见虚词的 loss 已在 0.5–1.0，罕见专名还在 7–9。**
+`config.json` / `summary.json` / `train_log.txt`（每轮 train/val loss）/ `samples.txt`（采样或填空示例）。
 
-**③ 生成质量取决于前缀的约束强度**
-
-| 前缀 | 可读率 | 原因 |
-|---|---|---|
-| `你知道…` | **80%** | 句式固定（`你知道 X 吗？`），条件熵低 |
-| `我觉得…` | **80%** | `我觉得 + 从句`，也较固定 |
-| `今天…` | **40%** | "今天"后面什么都能接，条件熵高 |
-
-**这不是模型的缺陷，是语言本身的熵不一样。**
-
-**④ 语料简繁混杂（数据质量问题）**
-
-**输出里同时出现 `汤姆` 和 `湯姆` —— Tatoeba 的 `cmn` 语料简繁混排。**
-**这凭空增加了一倍的词表压力。用 `opencc` 统一字形能直接改善。**
+**④ 更早的 Tatoeba-only 实验（`val_loss 3.76`、词表 4441）也仍然说明：数据量是上限**——
+4,500 句时 train/val 差 1.47（背题），扩到 7.8 万句差 0.13（学规律）。
 
 ### 一个值得记录的对比
 
