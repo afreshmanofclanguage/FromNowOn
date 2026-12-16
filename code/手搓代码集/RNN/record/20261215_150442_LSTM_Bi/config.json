@@ -1,0 +1,18 @@
+{
+  "model": "LSTM",
+  "task": "mlm",
+  "bidirectional": true,
+  "seed": 0,
+  "batch_size": 64,
+  "num_epochs": 25,
+  "lr": 0.002,
+  "weight_decay": 0.0001,
+  "embedding_dim": 64,
+  "hidden_size": 256,
+  "vocab_size": 6958,
+  "train_sentences": 184966,
+  "val_sentences": 20551,
+  "device": "cuda",
+  "sampling": null,
+  "mask_prob": 0.15
+}

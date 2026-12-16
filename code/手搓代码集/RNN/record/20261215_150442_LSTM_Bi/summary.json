@@ -1,0 +1,11 @@
+{
+  "model": "LSTM",
+  "task": "mlm",
+  "bidirectional": true,
+  "best_epoch": 24,
+  "best_val_loss": 4.365642547607422,
+  "final_train_loss": 4.282960891723633,
+  "final_val_loss": 4.380826473236084,
+  "epochs_run": 25,
+  "mlm_accuracy": 0.28161090762517305
+}

@@ -1,0 +1,22 @@
+{
+  "model": "StackGRU",
+  "task": "lm",
+  "bidirectional": false,
+  "seed": 0,
+  "batch_size": 64,
+  "num_epochs": 25,
+  "lr": 0.002,
+  "weight_decay": 0.0001,
+  "embedding_dim": 64,
+  "hidden_size": 256,
+  "vocab_size": 6957,
+  "train_sentences": 184966,
+  "val_sentences": 20551,
+  "device": "cuda",
+  "sampling": {
+    "top_k": 5,
+    "temperature": 0.8,
+    "max_additional_length": 40
+  },
+  "mask_prob": null
+}

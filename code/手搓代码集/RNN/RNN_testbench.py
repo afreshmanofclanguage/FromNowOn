@@ -15,7 +15,7 @@ import torch.optim as optim
 from torch.utils.data import DataLoader, Dataset
 from RNN_full import BOS_ID, EOS_ID, PAD_ID, collate_batch
 
-from RNN_classes import MySimpleRNN,MyGRU,MyLSTM
+from RNN_classes import MySimpleRNN, MyGRU, MyLSTM, MyStackGRUs
 
 # 单层、单向的 RNN 语言模型。训练目标是根据已读的字符预测下一个字符。
 # 张量形状用 B 表示批大小，T 表示当前批次补齐后的长度，
@@ -164,6 +164,74 @@ def fabricate_data(batch_size=32, num_sentences=10**6):
                                    batch_size=batch_size, collate_fn=collate_batch)
     return train_loader, validation_loader, word_to_id
 
+
+# ============================================================================
+# 双向模型专用：完形填空（Masked Language Model, MLM）
+# ============================================================================
+MASK_ID = 4        # <pad>=0, <bos>=1, <eos>=2, <unk>=3, <mask>=4
+
+
+class MyMLMDataset(Dataset):
+    """完形填空数据集：每次取样本时随机遮掉 mask_prob 比例的字符。
+
+    返回 (输入, 目标)：
+      · 输入 = 被遮住的序列（遮住的位置换成 MASK_ID）
+      · 目标 = 只在被遮的位置写成原字符，其余位置写 PAD_ID
+        —— PAD_ID 正好是 criterion 的 ignore_index，所以损失只在被遮位置算。
+
+    遮罩是【每次 __getitem__ 现做】的，所以每轮遮的位置都不一样。
+    """
+    def __init__(self, sentences, word_to_id, mask_prob=0.15):
+        self.sequences = [
+            torch.tensor([BOS_ID, *encode_words(s, word_to_id), EOS_ID], dtype=torch.long)
+            for s in sentences
+        ]
+        self.mask_prob = mask_prob
+        self.mask_id = word_to_id["<mask>"]
+
+    def __len__(self):
+        return len(self.sequences)
+
+    def __getitem__(self, index):
+        seq = self.sequences[index]
+        n = len(seq) - 2                       # 可遮位置：1 .. len-2（不动 BOS / EOS）
+        k = max(1, int(round(n * self.mask_prob)))
+        positions = torch.randperm(n)[:k] + 1  # 随机选 k 个位置
+
+        masked = seq.clone()
+        targets = torch.full_like(seq, PAD_ID)   # 默认全忽略
+        targets[positions] = seq[positions]      # 只有被遮位置有监督
+        masked[positions] = self.mask_id
+        return masked, targets
+
+
+def fabricate_mlm_data(batch_size=32, num_sentences=10**6, mask_prob=0.15):
+    """给双向模型用的数据：完形填空（随机遮字符，目标是还原被遮的原字符）。"""
+    sentences = load_sentences()
+    num_sentences = min(num_sentences, len(sentences))
+    if num_sentences < 2:
+        raise ValueError("至少需要两条有效句子才能划分训练集和验证集")
+    selected = random.Random(0).sample(sentences, num_sentences)
+    validation_size = max(1, num_sentences // 10)
+    validation_sentences = selected[:validation_size]
+    train_sentences = selected[validation_size:]
+
+    # 词表和 fabricate_data 一样，但多一个 <mask>（id=4）
+    word_to_id = {"<pad>": PAD_ID, "<bos>": BOS_ID, "<eos>": EOS_ID,
+                  "<unk>": 3, "<mask>": MASK_ID}
+    character_counts = Counter(char for sentence in train_sentences for char in sentence)
+    characters = sorted(char for char, count in character_counts.items() if count >= 2)
+    word_to_id.update({char: index for index, char in enumerate(characters, start=len(word_to_id))})
+
+    train_dataset = MyMLMDataset(train_sentences, word_to_id, mask_prob)
+    lengths = [len(seq) for seq in train_dataset.sequences]
+    sampler = LengthBucketBatchSampler(lengths, batch_size, bucket_batches=50)
+    train_loader = DataLoader(train_dataset, batch_sampler=sampler, collate_fn=collate_batch)
+
+    val_dataset = MyMLMDataset(validation_sentences, word_to_id, mask_prob)
+    validation_loader = DataLoader(val_dataset, batch_size=batch_size, collate_fn=collate_batch)
+    return train_loader, validation_loader, word_to_id
+
 """
 模型结构定义: Embedding -- rnn -- Linear
 """
@@ -264,41 +332,124 @@ def sample(model,prefix,word_to_id,max_additional_length,top_k=None,temperature=
         result += id_to_word[next_id]
     return result
 
-def main():
-    torch.manual_seed(0)
-    num_epochs = 25
-    alpha = 2e-3
-    MODEL = "LSTM"          # 可选 "RNN" / "GRU" / "LSTM"
-    model_cls = {"RNN": MySimpleRNN, "GRU": MyGRU, "LSTM": MyLSTM}[MODEL]
 
-    train_loader,test_loader,word_to_id = fabricate_data(batch_size=64)
+@torch.no_grad()
+def evaluate_mlm_accuracy(model, device, loader):
+    """完形填空：被遮住的字符预测对的比例。"""
+    model.eval()
+    correct = total = 0
+    for inputs, targets in loader:
+        inputs, targets = inputs.to(device), targets.to(device)
+        out, _ = model(inputs, None)
+        out = out.clone()
+        out[..., [PAD_ID, BOS_ID, MASK_ID]] = -torch.inf
+        pred = out.argmax(-1)
+        mask = targets != PAD_ID
+        correct += (pred[mask] == targets[mask]).sum().item()
+        total += mask.sum().item()
+    return correct / max(total, 1)
+
+
+@torch.no_grad()
+def fill_in_blank(model, sentences, word_to_id, device, mask_prob=0.2, n=8, seed=0):
+    """随机遮掉句子里的一同部分字符，让双向模型来填。
+
+    返回 [(原句, 遮罩后的句子, 模型填好的句子), ...]
+    """
+    id_to_word = {i: w for w, i in word_to_id.items()}
+    rng = random.Random(seed)
+    model.eval()
+    rows = []
+    for s in sentences[:n]:
+        ids = [BOS_ID, *encode_words(s, word_to_id), EOS_ID]
+        n_pos = len(ids) - 2
+        k = max(1, int(round(n_pos * mask_prob)))
+        positions = sorted(rng.sample(range(1, len(ids) - 1), min(k, n_pos)))
+
+        x = torch.tensor([ids], dtype=torch.long, device=device)
+        for p in positions:
+            x[0, p] = MASK_ID
+
+        logits, _ = model(x, None)
+        logits = logits.clone()
+        logits[..., [PAD_ID, BOS_ID, MASK_ID]] = -torch.inf
+        pred = logits.argmax(-1)[0].tolist()
+
+        chars = ids[1:-1]
+        masked_chars = [id_to_word.get(t, "?") for t in chars]
+        for p in positions:
+            masked_chars[p - 1] = "□"
+        filled = [id_to_word.get(pred[i], "?") if i in positions else id_to_word.get(ids[i], "?")
+                  for i in range(1, len(ids) - 1)]
+        rows.append((s, "".join(masked_chars), "".join(filled)))
+    return rows
+
+def main(MODEL="StackGRU", BIDIRECTIONAL=False, num_epochs=25, alpha=2e-3, mask_prob=0.15):
+    """MODEL: "RNN" / "GRU" / "LSTM / StackGRU"。
+
+    BIDIRECTIONAL=False → 单向模型，语言模型 + 采样
+    BIDIRECTIONAL=True  → 双向模型，完形填空（Masked LM）
+    """
+    torch.manual_seed(0)
+    model_cls = {"RNN": MySimpleRNN, "GRU": MyGRU, "LSTM": MyLSTM,
+                 "StackGRU": MyStackGRUs}[MODEL]
+
+    if BIDIRECTIONAL:
+        task = "mlm"
+        train_loader, test_loader, word_to_id = fabricate_mlm_data(
+            batch_size=64, mask_prob=mask_prob)
+    else:
+        task = "lm"
+        train_loader, test_loader, word_to_id = fabricate_data(batch_size=64)
+
+    print(f"任务：{'完形填空（双向）' if BIDIRECTIONAL else '语言模型（单向）'}")
     print(f"训练句数：{len(train_loader.dataset)}，验证句数：{len(test_loader.dataset)}，"
           f"词表大小（含特殊符号）：{len(word_to_id)}，设备：{device}")
 
-    record_dir = make_record_dir(tag=MODEL)
+    tag = MODEL + ("_Bi" if BIDIRECTIONAL else "")
+    record_dir = make_record_dir(tag=tag)
     print(f"本次记录目录：{record_dir}")
 
-    model = model_cls(len(word_to_id), embedding_dim=64, hidden_size=256).to(device)
+    model = model_cls(len(word_to_id), embedding_dim=64, hidden_size=256,
+                      bidirectional=BIDIRECTIONAL).to(device)
     criterion = nn.CrossEntropyLoss(ignore_index=PAD_ID)
-    optimizer = optim.Adam(model.parameters(),lr = alpha,weight_decay= 1e-4)
+    optimizer = optim.Adam(model.parameters(), lr=alpha, weight_decay=1e-4)
 
-    # ★ 修复：原来这里在训练【之前】调用了一次 clip_grad_norm_（那时还没有梯度，
-    #   等于什么都没做）。真正该裁剪的地方是每次 backward 之后、step 之前，
-    #   已移到 fit() 里，这里不再调用。
     history, best_epoch, best_val_loss = fit(
         model, device, criterion, optimizer, train_loader, test_loader, num_epochs,
         record_dir=record_dir)
 
     samples = []
-    for prefix in ("我觉得", "今天", "你知道"):
-        for _ in range(10):
-            result = sample(model, prefix, word_to_id, 40, top_k=5, temperature=0.8)
-            print(f"前缀「{prefix}」 → {result}")
-            samples.append((prefix, result))
+    mlm_accuracy = None
+
+    if BIDIRECTIONAL:
+        # ---- 双向：用完形填空评估（不做自回归采样）----
+        mlm_accuracy = evaluate_mlm_accuracy(model, device, test_loader)
+        print(f"\n完形填空 · 被遮字符准确率：{mlm_accuracy:.4f}")
+
+        id_to_word = {i: w for w, i in word_to_id.items()}
+        val_ds = test_loader.dataset
+        val_sentences = ["".join(id_to_word.get(t, "?") for t in seq[1:-1].tolist())
+                         for seq in val_ds.sequences[:8]]
+        rows = fill_in_blank(model, val_sentences, word_to_id, device, n=8)
+        for orig, masked, filled in rows:
+            print(f"  原句  {orig}")
+            print(f"  遮罩  {masked}")
+            print(f"  填空  {filled}")
+            samples.append((masked, filled))
+    else:
+        # ---- 单向：自回归采样 ----
+        for prefix in ("我觉得", "今天", "你知道"):
+            for _ in range(10):
+                result = sample(model, prefix, word_to_id, 40, top_k=5, temperature=0.8)
+                print(f"前缀「{prefix}」 → {result}")
+                samples.append((prefix, result))
 
     # ---- 写记录 ----
     config = {
         "model": MODEL,
+        "task": task,
+        "bidirectional": BIDIRECTIONAL,
         "seed": 0,
         "batch_size": 64,
         "num_epochs": num_epochs,
@@ -310,25 +461,30 @@ def main():
         "train_sentences": len(train_loader.dataset),
         "val_sentences": len(test_loader.dataset),
         "device": str(device),
-        "sampling": {"top_k": 5, "temperature": 0.8, "max_additional_length": 40},
+        "sampling": {"top_k": 5, "temperature": 0.8, "max_additional_length": 40}
+                    if not BIDIRECTIONAL else None,
+        "mask_prob": mask_prob if BIDIRECTIONAL else None,
     }
     (record_dir / "config.json").write_text(
         json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
 
     summary = {
         "model": MODEL,
+        "task": task,
+        "bidirectional": BIDIRECTIONAL,
         "best_epoch": best_epoch,
         "best_val_loss": best_val_loss,
         "final_train_loss": history[-1][1] if history else None,
         "final_val_loss": history[-1][2] if history else None,
         "epochs_run": len(history),
+        "mlm_accuracy": mlm_accuracy,
     }
     (record_dir / "summary.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
 
     with open(record_dir / "samples.txt", "w", encoding="utf-8") as f:
-        for prefix, result in samples:
-            f.write(f"{prefix} → {result}\n")
+        for a, b in samples:
+            f.write(f"{a} → {b}\n")
 
     print(f"\n记录已写入：{record_dir}")
 

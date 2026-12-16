@@ -1,0 +1,11 @@
+{
+  "model": "StackGRU",
+  "task": "lm",
+  "bidirectional": false,
+  "best_epoch": 21,
+  "best_val_loss": 4.785620212554932,
+  "final_train_loss": 4.769740581512451,
+  "final_val_loss": 4.810615539550781,
+  "epochs_run": 25,
+  "mlm_accuracy": null
+}
