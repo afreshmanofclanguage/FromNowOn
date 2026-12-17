@@ -16,7 +16,6 @@ FromNowOn/
 │       ├── pytorch_practise.py        二分类 MLP（从零搭训练循环）
 │       ├── multiclass.py              多分类 MLP
 │       ├── vectorization.py           向量化 vs for 循环的速度对比
-│       ├── normalization.py           标准化
 │       ├── AE.py                      自编码器（瓶颈维 = 数据秩）
 │       ├── DAE.py                     降噪自编码器（滑窗 + 掩码，做补全）
 │       ├── deepmatrixdegeneration.py  深度矩阵分解 DMF
@@ -30,6 +29,7 @@ FromNowOn/
 │       │   ├── RNN_classes.py         MySimpleRNN / MyGRU / MyLSTM / MyStackGRUs / MyStackLSTMs
 │       │   ├── RNN_testbench.py       语料 + 训练 + 采样 + 双向完形填空（MLM）+ record
 │       │   ├── sentiment_classification.py  基于 StackedLSTMEncoder 的 5 类情感分类
+│       │   ├── translation_model/      LSTM Encoder-Decoder 中英翻译（attention / beam search）
 │       │   └── record/                每次训练的 config / summary / train_log / samples
 │       └── Data_Completion_and_Prediction_System/
 │           ├── MCS.py                 模拟群智感知数据 + 稀疏采样
@@ -120,6 +120,24 @@ MLM 的 28.16% 对照：均匀猜 0.014%，永远猜最常见字 3.46%。
 
 **④ 更早的 Tatoeba-only 实验（`val_loss 3.76`、词表 4441）也仍然说明：数据量是上限**——
 4,500 句时 train/val 差 1.47（背题），扩到 7.8 万句差 0.13（学规律）。
+
+### 机器翻译（`RNN/translation_model/`）：Encoder–Decoder + attention + beam search
+
+`translation_model/main.py` 是一个中译英的 LSTM Encoder–Decoder：Encoder（双向堆叠 LSTM）的终态
+（正反两向拼接成 2H）交给 Decoder 当初始 `(h,c)`；训练用 teacher forcing
+（输入 `[BOS] + tgt[:-1]`、目标 `tgt[1:]`），`CrossEntropyLoss(ignore_index=PAD_ID)`。
+另有 `TranslatorWithAttention`（Bahdanau 加性注意力）和 beam search（`--beam-size`，默认 1 = 贪心）。
+
+语料：Tatoeba `cmn` + TED2020 + News Commentary，过滤后 48,179 训练 / 6,026 验证；
+中文（字）词表 4,066，英文（词）词表 10,085。
+
+| 模型 | 配置 | best val_loss |
+|---|---|---|
+| baseline（无 attention） | emb 64 / hidden 96 / 2 层 Enc + 1 层 Dec | 3.4272（epoch 5） |
+| 调参 baseline（无 attention） | emb 96 / hidden 144 / dropout 0.25 / AdamW lr 1.5e-3, wd 0.01 | **3.0030**（epoch 16） |
+| attention | 同 tuned + `score_size` 128 | 只训到 epoch 2（val 3.5977），未跑完 |
+
+训练日志：`translation_model/data/train_log_{combined,tuned,attention}.txt`（权重 `.pt` 与语料不入库）。
 
 ### 一个值得记录的对比
 

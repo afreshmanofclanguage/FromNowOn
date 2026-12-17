@@ -1,0 +1,13 @@
+训练句对 48179 | 验证句对 6026 | 中文词表 4066 | 英文词表 10085 | cuda
+epoch 01 | train_loss 4.7706 | val_loss 4.0046
+epoch 02 | train_loss 3.8930 | val_loss 3.6617
+epoch 03 | train_loss 3.4677 | val_loss 3.5083
+epoch 04 | train_loss 3.1410 | val_loss 3.4466
+epoch 05 | train_loss 2.8747 | val_loss 3.4272
+epoch 06 | train_loss 2.6534 | val_loss 3.4396
+epoch 07 | train_loss 2.4644 | val_loss 3.4726
+epoch 08 | train_loss 2.3061 | val_loss 3.5156
+epoch 09 | train_loss 2.1708 | val_loss 3.5689
+epoch 10 | train_loss 2.0543 | val_loss 3.6171
+恢复第 5 轮权重，val_loss 3.4272
+模型和词表已保存到 data\translator_combined.pt

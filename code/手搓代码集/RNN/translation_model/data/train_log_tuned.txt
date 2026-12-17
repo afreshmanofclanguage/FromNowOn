@@ -1,0 +1,20 @@
+训练句对 48179 | 验证句对 6026 | 中文词表 4066 | 英文词表 10085 | cuda
+模型 {'embedding_dim': 96, 'hidden_size': 144, 'num_layers1': 2, 'num_layers2': 1, 'dropout': 0.25} | AdamW lr=0.0015 weight_decay=0.01
+epoch 01 | train_loss 4.8521 | val_loss 4.0203 | lr 0.0015
+epoch 02 | train_loss 4.0772 | val_loss 3.6714 | lr 0.0015
+epoch 03 | train_loss 3.7374 | val_loss 3.4858 | lr 0.0015
+epoch 04 | train_loss 3.4886 | val_loss 3.3581 | lr 0.0015
+epoch 05 | train_loss 3.2942 | val_loss 3.2712 | lr 0.0015
+epoch 06 | train_loss 3.1326 | val_loss 3.2097 | lr 0.0015
+epoch 07 | train_loss 2.9994 | val_loss 3.1636 | lr 0.0015
+epoch 08 | train_loss 2.8832 | val_loss 3.1367 | lr 0.0015
+epoch 09 | train_loss 2.7848 | val_loss 3.1029 | lr 0.0015
+epoch 10 | train_loss 2.6984 | val_loss 3.0841 | lr 0.0015
+epoch 11 | train_loss 2.6174 | val_loss 3.0635 | lr 0.0015
+epoch 12 | train_loss 2.5483 | val_loss 3.0468 | lr 0.0015
+epoch 13 | train_loss 2.4837 | val_loss 3.0335 | lr 0.0015
+epoch 14 | train_loss 2.4274 | val_loss 3.0232 | lr 0.0015
+epoch 15 | train_loss 2.3753 | val_loss 3.0246 | lr 0.0015
+epoch 16 | train_loss 2.3264 | val_loss 3.0030 | lr 0.0015
+恢复第 16 轮权重，val_loss 3.0030
+模型和词表已保存到 data\translator_tuned.pt

@@ -1,0 +1,4 @@
+训练句对 48179 | 验证句对 6026 | 中文词表 4066 | 英文词表 10085 | cuda
+模型 {'embedding_dim': 96, 'hidden_size': 144, 'num_layers1': 2, 'num_layers2': 1, 'dropout': 0.25, 'score_size': 128} | AdamW lr=0.0015 weight_decay=0.01
+epoch 01 | train_loss 4.8337 | val_loss 4.0035 | lr 0.0015
+epoch 02 | train_loss 4.0287 | val_loss 3.5977 | lr 0.0015
