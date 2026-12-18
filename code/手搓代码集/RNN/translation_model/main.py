@@ -12,11 +12,16 @@ import torch.nn as nn
 
 from src.DataManager import DataManager
 from src.tokens import BOS_ID, EOS_ID, PAD_ID
-from src.translator import Translator, TranslatorWithAttention
+from src.translator import (
+    Translator, TranslatorWithAdditionalAttention, TranslatorWithMultiHeadAttention,
+    TranslatorWithSelfAttention,
+)
 
 
 DEFAULT_CHECKPOINT = Path(__file__).resolve().parent / "data" / "translator.pt"
 ATTENTION_CHECKPOINT = DEFAULT_CHECKPOINT.with_name("translator_attention.pt")
+SELF_ATTENTION_CHECKPOINT = DEFAULT_CHECKPOINT.with_name("translator_self_attention.pt")
+MULTI_HEAD_CHECKPOINT = DEFAULT_CHECKPOINT.with_name("translator_multi_head.pt")
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 
@@ -25,7 +30,14 @@ class TranslationSystem:
         self.datamanager = datamanager
         self.model_config = model_config
         self.device = device
-        model_class = TranslatorWithAttention if "score_size" in model_config else Translator
+        if "num_heads" in model_config:
+            model_class = TranslatorWithMultiHeadAttention
+        elif "qk_size" in model_config:
+            model_class = TranslatorWithSelfAttention
+        elif "score_size" in model_config:
+            model_class = TranslatorWithAdditionalAttention
+        else:
+            model_class = Translator
         self.model = model_class(
             len(datamanager.source_vocab), len(datamanager.target_vocab), **model_config
         ).to(device)
@@ -202,6 +214,11 @@ def main():
     train.add_argument("--lr-patience", type=positive_int, help="验证损失停滞时减半学习率")
     train.add_argument("--patience", type=positive_int, default=5)
     train.add_argument("--attention", action="store_true", help="使用加性注意力")
+    train.add_argument("--self-attention", action="store_true",
+                       help="在加性交叉注意力之前加入中文自注意力")
+    train.add_argument("--qk-size", type=positive_int, default=64, help="中文自注意力的 Q、K 维度")
+    train.add_argument("--num-heads", type=positive_int,
+                       help="与 --self-attention 一起指定头数，启用多头版本")
     train.add_argument("--score-size", type=positive_int, default=128, help="注意力打分网络的宽度")
     train.add_argument("--checkpoint", type=Path)
     translate = commands.add_parser("translate", help="加载模型，翻译一句中文")
@@ -211,13 +228,15 @@ def main():
     serve.add_argument("--port", type=positive_int, default=5000)
     serve.add_argument("--checkpoint", type=Path, default=DEFAULT_CHECKPOINT)
     for command in (translate, serve):
-        command.add_argument("--beam-size", type=positive_int, default=1)
+        command.add_argument("--beam-size", type=positive_int, default=3)
         command.add_argument("--length-penalty", type=nonnegative_float, default=0.6)
     args = parser.parse_args()
 
     if args.command == "train":
         if args.demo and args.corpus is not None:
             parser.error("--demo 和 --corpus 请选择其中一种")
+        if args.num_heads is not None and not args.self_attention:
+            parser.error("--num-heads 需要与 --self-attention 一起使用")
         if args.dropout >= 1 or args.lr == 0:
             parser.error("--dropout 必须小于 1，--lr 必须大于 0")
         torch.manual_seed(0)
@@ -231,8 +250,12 @@ def main():
         config = dict(embedding_dim=args.embedding_dim, hidden_size=args.hidden_size,
                       num_layers1=args.encoder_layers, num_layers2=args.decoder_layers,
                       dropout=args.dropout)
-        if args.attention:
+        if args.attention or args.self_attention:
             config["score_size"] = args.score_size
+        if args.self_attention:
+            config["qk_size"] = args.qk_size
+        if args.num_heads is not None:
+            config["num_heads"] = args.num_heads
         system = TranslationSystem(data, config)
         print(f"训练句对 {len(train_loader.dataset)} | 验证句对 {len(val_loader.dataset)} "
               f"| 中文词表 {len(data.source_vocab)} | 英文词表 {len(data.target_vocab)} "
@@ -248,7 +271,14 @@ def main():
         print(f"模型 {config} | AdamW lr={args.lr:g} weight_decay={args.weight_decay:g}", flush=True)
         system.fit(optimizer, train_loader, val_loader, args.epochs,
                    patience=args.patience, scheduler=scheduler)
-        checkpoint = args.checkpoint or (ATTENTION_CHECKPOINT if args.attention else DEFAULT_CHECKPOINT)
+        default_checkpoint = DEFAULT_CHECKPOINT
+        if args.num_heads is not None:
+            default_checkpoint = MULTI_HEAD_CHECKPOINT
+        elif args.self_attention:
+            default_checkpoint = SELF_ATTENTION_CHECKPOINT
+        elif args.attention:
+            default_checkpoint = ATTENTION_CHECKPOINT
+        checkpoint = args.checkpoint or default_checkpoint
         system.save(checkpoint)
         print(f"模型和词表已保存到 {checkpoint}")
         return

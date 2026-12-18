@@ -2,3 +2,19 @@
 模型 {'embedding_dim': 96, 'hidden_size': 144, 'num_layers1': 2, 'num_layers2': 1, 'dropout': 0.25, 'score_size': 128} | AdamW lr=0.0015 weight_decay=0.01
 epoch 01 | train_loss 4.8337 | val_loss 4.0035 | lr 0.0015
 epoch 02 | train_loss 4.0287 | val_loss 3.5977 | lr 0.0015
+epoch 03 | train_loss 3.6486 | val_loss 3.3653 | lr 0.0015
+epoch 04 | train_loss 3.3678 | val_loss 3.2229 | lr 0.0015
+epoch 05 | train_loss 3.1455 | val_loss 3.1253 | lr 0.0015
+epoch 06 | train_loss 2.9666 | val_loss 3.0587 | lr 0.0015
+epoch 07 | train_loss 2.8133 | val_loss 3.0181 | lr 0.0015
+epoch 08 | train_loss 2.6835 | val_loss 2.9918 | lr 0.0015
+epoch 09 | train_loss 2.5714 | val_loss 2.9542 | lr 0.0015
+epoch 10 | train_loss 2.4751 | val_loss 2.9320 | lr 0.0015
+epoch 11 | train_loss 2.3902 | val_loss 2.9128 | lr 0.0015
+epoch 12 | train_loss 2.3171 | val_loss 2.9061 | lr 0.0015
+epoch 13 | train_loss 2.2473 | val_loss 2.9018 | lr 0.0015
+epoch 14 | train_loss 2.1849 | val_loss 2.8820 | lr 0.0015
+epoch 15 | train_loss 2.1280 | val_loss 2.8797 | lr 0.0015
+epoch 16 | train_loss 2.0781 | val_loss 2.8682 | lr 0.0015
+恢复第 16 轮权重，val_loss 2.8682
+模型和词表已保存到 data\translator_attention.pt

@@ -55,7 +55,7 @@ class Decoder(nn.Module):
         logits[..., [PAD_ID, BOS_ID]] = -torch.inf
         return logits, (hidden,c)
 
-class AttentionLayer(nn.Module):
+class AdditionalAttentionLayer(nn.Module):
     """用 Decoder 的上一轮状态对中文各位置打分。"""
 
     def __init__(self, decoder_dim, hidden_size, score_size):
@@ -76,6 +76,55 @@ class AttentionLayer(nn.Module):
         scores = scores.masked_fill(~source_mask, -torch.inf)
         weights = scores.softmax(dim=1)
         return (weights.unsqueeze(-1) * encoder_states).sum(dim=1)  # (B, 2H_enc)
+
+def projection(input_dim, hidden_dim, output_dim):
+    return nn.Sequential(
+        nn.Linear(input_dim, hidden_dim),
+        nn.Tanh(),
+        nn.Linear(hidden_dim, output_dim),
+    )
+
+
+class SelfAttentionLayer(nn.Module):
+    """让中文各位置读取同一句话中其他有效位置的状态。"""
+
+    def __init__(self, input_dim, qk_size, value_size, linear_size):
+        super().__init__()
+        self.Q = projection(input_dim, linear_size, qk_size)
+        self.K = projection(input_dim, linear_size, qk_size)
+        self.V = projection(input_dim, linear_size, value_size)
+
+    def forward(self, encoder_states, source_mask):
+        # 输入是双向 LSTM 的逐位置输出 (B, Tx, 2H)，而非词 ID。
+        queries = self.Q(encoder_states)
+        keys = self.K(encoder_states)
+        values = self.V(encoder_states)
+
+        # (B, Tx, QK) @ (B, QK, Tx) -> (B, Tx, Tx)。
+        # 每一行是一处中文位置发起的查询，最后一轴是被打分的位置。
+        scores = (queries @ keys.transpose(1, 2)) / (keys.size(-1) ** 0.5)
+        scores = scores.masked_fill(~source_mask.unsqueeze(1), -torch.inf)
+        weights = scores.softmax(dim=-1)
+
+        # 每条查询对 V 加权求和，输出 (B, Tx, value_size)。
+        states = weights @ values
+        return states.masked_fill(~source_mask.unsqueeze(-1), 0.0)
+
+class Multi_Head_Attention_Layer(nn.Module):
+    def __init__(self, input_dim, qk_size, value_size, linear_size, num_heads, interpret_size):
+        super().__init__()
+        if num_heads < 1:
+            raise ValueError("注意力头数至少为 1")
+        self.multi_attention = nn.ModuleList([
+            SelfAttentionLayer(input_dim, qk_size, value_size, linear_size)
+            for _ in range(num_heads)
+        ])
+        self.interpret = projection(num_heads * value_size, interpret_size, value_size)
+
+    def forward(self, encoder_states, source_mask):
+        head_outputs = [head(encoder_states, source_mask) for head in self.multi_attention]
+        states = self.interpret(torch.cat(head_outputs, dim=-1))
+        return states.masked_fill(~source_mask.unsqueeze(-1), 0.0)
 
 class Translator(nn.Module):
     def __init__(self,vocab_size1,vocab_size2,embedding_dim,hidden_size,num_layers1,num_layers2,
@@ -109,13 +158,15 @@ class Translator(nn.Module):
         return self.decoder(token_ids, state)
 
 
-class TranslatorWithAttention(Translator):
+class TranslatorWithAdditionalAttention(Translator):
+    """每个英文解码步骤用加性注意力读取中文。"""
+
     def __init__(self, vocab_size1, vocab_size2, embedding_dim, hidden_size, num_layers1,
                  num_layers2, score_size, dropout=0.0):
         context_dim = hidden_size * 2
         super().__init__(vocab_size1, vocab_size2, embedding_dim, hidden_size,
                          num_layers1, num_layers2, dropout, context_dim=context_dim)
-        self.attention = AttentionLayer(context_dim, context_dim, score_size)
+        self.attention = AdditionalAttentionLayer(context_dim, context_dim, score_size)
 
     def prepare_decode(self, before_ids, lengths=None):
         encoder_states, (hidden, cell) = self.encoder(before_ids, lengths=lengths)
@@ -142,3 +193,37 @@ class TranslatorWithAttention(Translator):
             logits, state = self.decode_step(token_ids, state, source_context)
             step_logits.append(logits)
         return torch.cat(step_logits, dim=1), state
+
+class TranslatorWithSelfAttention(TranslatorWithAdditionalAttention):
+    """先更新中文逐位置状态，再交给 Decoder 的加性交叉注意力。"""
+
+    def __init__(self, vocab_size1, vocab_size2, embedding_dim, hidden_size, num_layers1,
+                 num_layers2, score_size, qk_size, dropout=0.0):
+        super().__init__(vocab_size1, vocab_size2, embedding_dim, hidden_size, num_layers1,
+                         num_layers2, score_size, dropout)
+        context_dim = 2 * hidden_size
+        self.self_attention = SelfAttentionLayer(context_dim, qk_size, context_dim, score_size)
+
+    def prepare_decode(self, before_ids, lengths=None):
+        initial_state, (encoder_states, source_mask) = super().prepare_decode(before_ids, lengths)
+        # 中文只处理一次。Decoder 的初始 (h, c) 照常来自 LSTM 终态。
+        encoder_states = self.self_attention(encoder_states, source_mask)
+        return initial_state, (encoder_states, source_mask)
+
+class TranslatorWithMultiHeadAttention(TranslatorWithAdditionalAttention):
+    """先更新中文逐位置状态，再交给 Decoder 的加性交叉注意力。"""
+
+    def __init__(self, vocab_size1, vocab_size2, embedding_dim, hidden_size, num_layers1,
+                 num_layers2, score_size, qk_size, num_heads=5, dropout=0.0, interpret_size=128):
+        super().__init__(vocab_size1, vocab_size2, embedding_dim, hidden_size, num_layers1,
+                         num_layers2, score_size, dropout)
+        context_dim = 2 * hidden_size
+        self.self_attention = Multi_Head_Attention_Layer(
+            context_dim, qk_size, context_dim, score_size, num_heads, interpret_size
+        )
+
+    def prepare_decode(self, before_ids, lengths=None):
+        initial_state, (encoder_states, source_mask) = super().prepare_decode(before_ids, lengths)
+        # 中文只处理一次。Decoder 的初始 (h, c) 照常来自 LSTM 终态。
+        encoder_states = self.self_attention(encoder_states, source_mask)
+        return initial_state, (encoder_states, source_mask)

@@ -126,7 +126,9 @@ MLM 的 28.16% 对照：均匀猜 0.014%，永远猜最常见字 3.46%。
 `translation_model/main.py` 是一个中译英的 LSTM Encoder–Decoder：Encoder（双向堆叠 LSTM）的终态
 （正反两向拼接成 2H）交给 Decoder 当初始 `(h,c)`；训练用 teacher forcing
 （输入 `[BOS] + tgt[:-1]`、目标 `tgt[1:]`），`CrossEntropyLoss(ignore_index=PAD_ID)`。
-另有 `TranslatorWithAttention`（Bahdanau 加性注意力）和 beam search（`--beam-size`，默认 1 = 贪心）。
+另有 `TranslatorWithAdditionalAttention`（Bahdanau 加性注意力）、`TranslatorWithSelfAttention`
+（在它之前对 encoder 输出先做一层中文自注意力）和 `TranslatorWithMultiHeadAttention`（多头版）；
+beam search 的 `--beam-size` 默认是 3。
 
 语料：Tatoeba `cmn` + TED2020 + News Commentary，过滤后 48,179 训练 / 6,026 验证；
 中文（字）词表 4,066，英文（词）词表 10,085。
@@ -135,9 +137,11 @@ MLM 的 28.16% 对照：均匀猜 0.014%，永远猜最常见字 3.46%。
 |---|---|---|
 | baseline（无 attention） | emb 64 / hidden 96 / 2 层 Enc + 1 层 Dec | 3.4272（epoch 5） |
 | 调参 baseline（无 attention） | emb 96 / hidden 144 / dropout 0.25 / AdamW lr 1.5e-3, wd 0.01 | **3.0030**（epoch 16） |
-| attention | 同 tuned + `score_size` 128 | 只训到 epoch 2（val 3.5977），未跑完 |
+| 加性 attention | 同 tuned + `score_size` 128 | **2.8682**（epoch 16） |
+| self-attention | 同 attention + encoder 上的中文自注意力（qk_size 64） | **2.9971**（epoch 16） |
+| 多头自注意力 | `TranslatorWithMultiHeadAttention`（`num_heads`） | 还没训练 |
 
-训练日志：`translation_model/data/train_log_{combined,tuned,attention}.txt`（权重 `.pt` 与语料不入库）。
+训练日志：`translation_model/data/train_log_{combined,tuned,attention,self_attention}.txt`（权重 `.pt` 与语料不入库）。
 
 ### 一个值得记录的对比
 
