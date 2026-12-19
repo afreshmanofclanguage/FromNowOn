@@ -31,6 +31,8 @@ FromNowOn/
 │       │   ├── sentiment_classification.py  基于 StackedLSTMEncoder 的 5 类情感分类
 │       │   ├── translation_model/      LSTM Encoder-Decoder 中英翻译（attention / beam search）
 │       │   └── record/                每次训练的 config / summary / train_log / samples
+│       ├── Transformer/
+│       │   └── translation_model/      手写 Transformer 翻译（attention_classes / translation_model / plugins，进行中）
 │       └── Data_Completion_and_Prediction_System/
 │           ├── MCS.py                 模拟群智感知数据 + 稀疏采样
 │           ├── DMF.py                 解方程补全（训练阶段）
@@ -142,6 +144,18 @@ beam search 的 `--beam-size` 默认是 3。
 | 多头自注意力 | `TranslatorWithMultiHeadAttention`（`num_heads`） | 还没训练 |
 
 训练日志：`translation_model/data/train_log_{combined,tuned,attention,self_attention}.txt`（权重 `.pt` 与语料不入库）。
+
+### Transformer 翻译（`Transformer/translation_model/`，进行中）
+
+从零手写 Transformer 的翻译架构（`src/attention_classes.py`、`translation_model.py`、`plugins.py`）：
+
+- `Self_Attention_Layer`（带 mask 的缩放点积注意力）→ `Multi_Head_Attention_Layer`（多头 + 输出投影）
+- `Encoder`：自注意力 + FFN + 残差 / LayerNorm
+- `Decoder`：**因果（下三角）mask** 的自注意力 → 交叉注意力（带 source 的 padding mask）→ FFN
+- 还没接完：`Translator`、位置编码、训练脚本（`main.py` 目前只有说明）
+
+状态：注意力、Encoder、Decoder 的前向已写出（因果性用随机张量验证过：改未来 token，前面位置的输出不变）；
+`token.py` 还没有常量、`Translator` 未接好，暂时不能整条跑通。
 
 ### 一个值得记录的对比
 
